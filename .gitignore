@@ -1,0 +1,24 @@
+# OS / editor
+Thumbs.db
+Desktop.ini
+.DS_Store
+*.tmp
+*~
+~$*
+
+# Local working folders (generated PDFs / student photos)
+Photos/**
+!Photos/.gitkeep
+Result Card/**
+!Result Card/.gitkeep
+
+# Temp / inspect artifacts
+_*.py
+assets/_*.png
+assets/_*.jpg
+
+# Env / secrets
+.env
+.env.*
+*.pem
+credentials.json
