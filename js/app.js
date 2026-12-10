@@ -2364,7 +2364,9 @@
       const className = cellStr(row[0]);
       const teacher = cellStr(row[1]);
       const cls = ensureClass(className);
-      if (cls && teacher) cls.teacher = teacher;
+      // Keep the incharge parsed from the Source table; this block is only a
+      // fallback for workbooks where the fixed rows carry no table header.
+      if (cls && teacher && !cls.teacher) cls.teacher = teacher;
     }
 
     return meta;

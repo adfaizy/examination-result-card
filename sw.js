@@ -1,12 +1,12 @@
 /* Result Card PWA service worker */
-const CACHE = "result-card-v34";
+const CACHE = "result-card-v35";
 const PRECACHE = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
   "./offline.html",
   "./css/styles.css?v=20261211",
-  "./js/app.js?v=20261212",
+  "./js/app.js?v=20261213",
   "./js/images.js?v=20261210",
   "./js/xlsx.full.min.js",
   "./js/html2canvas.min.js",
