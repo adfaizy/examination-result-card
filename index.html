@@ -2,22 +2,21 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=5" />
   <meta name="theme-color" content="#002147" />
-  <meta name="description" content="Create, edit, and print student result cards for The Shoukat Ideal Public School." />
+  <meta name="description" content="Create, edit, and print student result cards for Govt. High School Arriyan." />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Result Card" />
-  <title>Result Card | The Shoukat Ideal Public School</title>
+  <title>Result Card | Govt. High School Arriyan</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="assets/icon-192.png" type="image/png" />
   <link rel="apple-touch-icon" href="assets/icon-192.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700;800&family=Source+Sans+3:wght@400;600;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,650;8..60,700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=20260923e" />
-  <link rel="stylesheet" href="css/designs.css?v=20260916a" />
+  <link rel="stylesheet" href="css/styles.css?v=20261211" />
 </head>
 <body>
   <div class="app">
@@ -25,17 +24,13 @@
       <div class="brand">
         <div class="brand-row">
           <img src="assets/school-logo.png" alt="School logo" />
-          <h1>The Shoukat Ideal<br />Public School</h1>
+          <h1>Govt. High School<br />Arriyan</h1>
         </div>
       </div>
       <div class="stats">
         <div class="stat"><b id="statTotal">0</b><span>Students</span></div>
         <div class="stat"><b id="statPass">0</b><span>Passed</span></div>
         <div class="stat"><b id="statFail">0</b><span>Failed</span></div>
-        <div class="stat stat-top" id="statTopBox">
-          <b id="statTop">—</b>
-          <span id="statTopLabel">1st Position</span>
-        </div>
       </div>
       <div class="school-totals">
         <div class="list-head"><span>School</span></div>
@@ -45,50 +40,32 @@
           <div class="stat"><b id="schoolFail">0</b><span>Failed</span></div>
         </div>
       </div>
-      <div class="list-head">
-        <span>Class students</span>
-        <span id="listCount">0</span>
-      </div>
-      <div class="student-list" id="studentList"></div>
     </aside>
 
     <main class="workspace">
       <div class="toolbar no-print">
         <div class="toolbar-lead">
-          <h2 class="studio-title">Result Card Studio</h2>
-          <div class="student-nav">
+          <div class="view-switch" role="group" aria-label="View mode">
+            <button type="button" class="view-btn active" id="btnViewCard" data-view="card">Result Card</button>
+            <button type="button" class="view-btn" id="btnViewTabulation" data-view="tabulation">Tabulation Sheet</button>
+          </div>
+          <div class="student-nav" id="studentNav">
             <button type="button" class="nav-arrow" id="btnPrevStudent" aria-label="Previous student">‹</button>
             <button type="button" class="nav-arrow" id="btnNextStudent" aria-label="Next student">›</button>
           </div>
           <label class="class-pick" id="classBar" hidden>
-            <span class="design-label">Class</span>
+            <span class="field-label">Class</span>
             <select id="classPick"></select>
           </label>
         </div>
         <div class="toolbar-actions">
-          <select id="mobilePick" class="search" style="width:auto;min-width:180px;background:#fff;color:#1c140c;border-color:#d2c4a0"></select>
+          <select id="mobilePick" class="mobile-pick" aria-label="Select student"></select>
           <button class="btn btn-gold" id="btnImport" type="button">Import Excel</button>
-          <button class="btn btn-ghost" id="btnExport" type="button">Export Excel</button>
-          <button class="btn btn-ghost" id="btnSaveFolder" type="button">Set Result Card Folder</button>
-          <button class="btn btn-ghost" id="btnPhotosFolder" type="button">Set Photos Folder</button>
-          <button class="btn btn-ghost" id="btnEdit" type="button">Edit Details</button>
           <button class="btn btn-navy" id="btnPrint" type="button">Print This Student</button>
           <button class="btn btn-gold" id="btnPrintAll" type="button">Print All Students</button>
+          <button class="btn btn-navy" id="btnPrintTabulation" type="button" hidden>Print Tabulation</button>
           <button class="btn btn-ghost" id="btnInstallPwa" type="button" hidden>Install App</button>
           <input id="excelFile" type="file" accept=".xls,.xlsx,.csv" hidden />
-        </div>
-      </div>
-      <div class="design-bar no-print" id="designBar">
-        <span class="design-label">Card design</span>
-        <div class="design-btns" id="designBtns">
-          <button type="button" class="design-btn" data-design="classic"><span class="swatch" style="background:#002147"></span>Classic</button>
-          <button type="button" class="design-btn" data-design="emerald"><span class="swatch" style="background:#0b3d2e"></span>Emerald</button>
-          <button type="button" class="design-btn" data-design="maroon"><span class="swatch" style="background:#5c0a1f"></span>Maroon</button>
-          <button type="button" class="design-btn" data-design="ocean"><span class="swatch" style="background:#05445e"></span>Ocean</button>
-          <button type="button" class="design-btn" data-design="midnight"><span class="swatch" style="background:#111827"></span>Midnight</button>
-          <button type="button" class="design-btn" data-design="minimal"><span class="swatch" style="background:#a67c52"></span>Minimal</button>
-          <button type="button" class="design-btn" data-design="purple"><span class="swatch" style="background:#3b1d6e"></span>Purple</button>
-          <button type="button" class="design-btn" data-design="crimson"><span class="swatch" style="background:#7f1d1d"></span>Crimson</button>
         </div>
       </div>
       <div class="canvas">
@@ -124,7 +101,7 @@
     <div class="modal edit-modal">
       <header class="modal-head">
         <h3 id="editModalTitle">Student details</h3>
-        <p class="help">Update father name and admission no. Photos save as <b>photos / class / roll</b>.</p>
+        <p class="help">Click the student photo on the card to open this editor. Photos save in <b>Photos / class / roll</b>.</p>
       </header>
 
       <section class="photo-panel" aria-label="Student photo">
@@ -177,19 +154,45 @@
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <script src="js/html2canvas.min.js"></script>
   <script src="js/jspdf.umd.min.js"></script>
-  <script src="js/images.js?v=20260923d"></script>
-  <script src="js/app.js?v=20260923b"></script>
+  <script src="js/images.js?v=20261210"></script>
+  <script src="js/app.js?v=20261212"></script>
   <script>
     (() => {
-      if (!("serviceWorker" in navigator)) return;
+      const installBtn = document.getElementById("btnInstallPwa");
+      const isStandalone =
+        window.matchMedia("(display-mode: standalone)").matches ||
+        window.navigator.standalone === true;
+
+      function isIos() {
+        return /iphone|ipad|ipod/i.test(navigator.userAgent);
+      }
+
+      function showInstallTip() {
+        if (isStandalone || !installBtn) return;
+        if (isIos()) {
+          installBtn.hidden = false;
+          installBtn.textContent = "Add to Home Screen";
+          installBtn.title = "Safari → Share → Add to Home Screen";
+          installBtn.onclick = () => {
+            alert("On iPhone/iPad:\n1. Tap Share\n2. Choose Add to Home Screen\n3. Tap Add");
+          };
+        }
+      }
+
+      if (!("serviceWorker" in navigator)) {
+        showInstallTip();
+        return;
+      }
 
       let deferredPrompt = null;
-      const installBtn = document.getElementById("btnInstallPwa");
 
       window.addEventListener("beforeinstallprompt", (e) => {
         e.preventDefault();
         deferredPrompt = e;
-        if (installBtn) installBtn.hidden = false;
+        if (installBtn) {
+          installBtn.hidden = false;
+          installBtn.textContent = "Install App";
+        }
       });
 
       window.addEventListener("appinstalled", () => {
@@ -199,20 +202,50 @@
 
       if (installBtn) {
         installBtn.addEventListener("click", async () => {
-          if (!deferredPrompt) return;
+          if (!deferredPrompt) {
+            if (isIos()) {
+              alert("On iPhone/iPad:\n1. Tap Share\n2. Choose Add to Home Screen\n3. Tap Add");
+            }
+            return;
+          }
           deferredPrompt.prompt();
           try {
             await deferredPrompt.userChoice;
-          } catch (_) { /* ignore */ }
+          } catch (_) {
+            /* ignore */
+          }
           deferredPrompt = null;
           installBtn.hidden = true;
         });
       }
 
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register("./sw.js").catch(() => {
-          /* file:// or blocked host — app still works without PWA */
-        });
+        navigator.serviceWorker
+          .register("./sw.js")
+          .then((reg) => {
+            if (reg.waiting) {
+              reg.waiting.postMessage({ type: "SKIP_WAITING" });
+            }
+            reg.addEventListener("updatefound", () => {
+              const worker = reg.installing;
+              if (!worker) return;
+              worker.addEventListener("statechange", () => {
+                if (worker.state === "installed" && navigator.serviceWorker.controller) {
+                  worker.postMessage({ type: "SKIP_WAITING" });
+                }
+              });
+            });
+          })
+          .catch(() => {
+            /* file:// or blocked host — app still works without PWA */
+          });
+
+        if (isStandalone && installBtn) installBtn.hidden = true;
+        else showInstallTip();
+      });
+
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        /* new SW took control; soft refresh once if needed */
       });
     })();
   </script>

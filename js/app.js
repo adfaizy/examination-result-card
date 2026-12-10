@@ -1,8 +1,7 @@
 (() => {
   const STORAGE_KEY = "sips-resultcard-extras-v1";
-  const DESIGN_KEY = "sips-resultcard-design-v1";
   const CLASS_KEY = "sips-resultcard-class-v1";
-  const DESIGNS = ["classic", "emerald", "maroon", "ocean", "midnight", "minimal", "purple", "crimson"];
+  const VIEW_KEY = "sips-resultcard-view-v1";
   const PHOTO_EXTS = ["jpg", "jpeg", "png", "webp", "gif", "bmp", "jfif", "tif", "tiff", "avif", "heic", "heif", "svg", "ico", "dib"];
 
   const state = {
@@ -12,9 +11,12 @@
     grading: [],
     selectedRoll: null,
     resultCardDir: null,
-    design: localStorage.getItem(DESIGN_KEY) || "classic",
+    tabulationDir: null,
+    projectDir: null,
+    photosDir: null,
     classes: [],
     selectedClass: localStorage.getItem(CLASS_KEY) || "",
+    viewMode: localStorage.getItem(VIEW_KEY) === "tabulation" ? "tabulation" : "card",
   };
 
   const el = {
@@ -155,6 +157,25 @@
     return `${num}${map[num % 10] || "th"}`;
   }
 
+  // A student passes only when every subject reaches the pass mark.
+  const PASS_MARK = 33;
+
+  function failedSubjects(student) {
+    return (student.marks || []).filter((m) => {
+      const total = Number(m.total);
+      const obtained = Number(m.obtained);
+      if (!(total > 0) || !Number.isFinite(obtained)) return false;
+      return (obtained / total) * 100 < PASS_MARK;
+    });
+  }
+
+  function computeResult(student) {
+    if (failedSubjects(student).length) return "FAIL";
+    const pct = Number(student.percentage);
+    if (Number.isFinite(pct) && pct < PASS_MARK) return "FAIL";
+    return "PASS";
+  }
+
   function subjectGrade(pct) {
     if (pct >= 91) return "A+";
     if (pct >= 81) return "A";
@@ -230,29 +251,61 @@
       if (byMarks) return byMarks;
       return Number(a.roll || 0) - Number(b.roll || 0);
     });
-    ranked.forEach((student, index) => {
-      student.position = index + 1;
+    let place = 0;
+    let lastKey = null;
+    ranked.forEach((student) => {
+      const key = `${Number(student.percentage || 0)}|${Number(student.obtained || 0)}`;
+      if (key !== lastKey) {
+        place += 1;
+        lastKey = key;
+      }
+      student.position = place;
     });
     return students;
   }
 
-  function topStudent() {
-    return state.students.find((s) => Number(s.position) === 1) || null;
+  function printBlockReason(student) {
+    if (!student) return "No student selected.";
+    const obtained = Number(student.obtained);
+    const total = Number(student.total);
+    if (!Number.isFinite(obtained)) {
+      return `Roll ${student.roll}: obtained marks are invalid.`;
+    }
+    if (obtained < 0) {
+      return `Roll ${student.roll}: obtained marks (${obtained}) are less than zero.`;
+    }
+    if (Number.isFinite(total) && total > 0 && obtained > total) {
+      return `Roll ${student.roll}: obtained marks (${obtained}) are greater than total (${total}).`;
+    }
+    for (const m of student.marks || []) {
+      const o = Number(m.obtained);
+      const t = Number(m.total);
+      const sub = m.subject || "Subject";
+      if (!Number.isFinite(o)) {
+        return `Roll ${student.roll}: invalid marks in ${sub}.`;
+      }
+      if (o < 0) {
+        return `Roll ${student.roll}: ${sub} marks (${o}) are less than zero.`;
+      }
+      if (Number.isFinite(t) && t > 0 && o > t) {
+        return `Roll ${student.roll}: ${sub} marks (${o}) are greater than total (${t}).`;
+      }
+    }
+    return "";
   }
 
-  function shortFirstName(name) {
-    const parts = String(name || "")
-      .trim()
-      .split(/\s+/)
-      .filter((p) => p.length > 1 && !/^(M|MD|MUHAMMAD|MOHAMMAD)$/i.test(p));
-    return parts[0] || String(name || "").trim() || "—";
+  function isPrintBlocked(student) {
+    return Boolean(printBlockReason(student));
+  }
+
+  function printableStudents(list) {
+    return (list || []).filter((s) => !isPrintBlocked(s));
   }
 
   function renderStats() {
     assignPositions(state.students);
     const pass = state.students.filter((s) => String(s.result).toUpperCase() === "PASS").length;
     const fail = state.students.length - pass;
-    const first = topStudent();
     document.getElementById("statTotal").textContent = state.students.length;
     document.getElementById("statPass").textContent = pass;
     document.getElementById("statFail").textContent = fail;
@@ -275,31 +328,18 @@
     if (schoolTotalEl) schoolTotalEl.textContent = schoolTotal;
     if (schoolPassEl) schoolPassEl.textContent = schoolPass;
     if (schoolFailEl) schoolFailEl.textContent = schoolFail;
-    const topEl = document.getElementById("statTop");
-    const labelEl = document.getElementById("statTopLabel");
-    const box = document.getElementById("statTopBox");
-    if (first) {
-      topEl.textContent = shortFirstName(first.name);
-      labelEl.textContent = "1st Position";
-      box.title = `${first.name} · ${formatPct(first.percentage)} · ${ordinal(first.position)}`;
-      box.dataset.roll = String(first.roll);
-    } else {
-      topEl.textContent = "—";
-      labelEl.textContent = "1st Position";
-      box.title = "";
-      delete box.dataset.roll;
-    }
   }
 
   function renderList() {
     const rows = filteredStudents();
-    document.getElementById("listCount").textContent = `${rows.length}`;
-    el.list.innerHTML = rows
-      .map((s) => {
-        const active = s.roll === state.selectedRoll ? "active" : "";
-        const status = String(s.result).toUpperCase() === "PASS" ? "pass" : "fail";
-        return `
-          <div class="student-item ${active}" data-roll="${s.roll}">
+    if (el.list) {
+      el.list.innerHTML = rows
+        .map((s) => {
+          const active = s.roll === state.selectedRoll ? "active" : "";
+          const status = String(s.result).toUpperCase() === "PASS" ? "pass" : "fail";
+          const blocked = isPrintBlocked(s);
+          return `
+          <div class="student-item ${active}${blocked ? " blocked" : ""}" data-roll="${s.roll}" title="${blocked ? escapeHtml(printBlockReason(s)) : ""}">
             <span class="roll-badge">${s.roll}</span>
             <span>
               <span class="name">${escapeHtml(s.name)}</span>
@@ -308,18 +348,25 @@
             <span class="chips">
               <span class="chip grade">${escapeHtml(s.grade || "—")}</span>
               <span class="chip ${status}">${escapeHtml(s.result || "")}</span>
-              <button class="chip print-mini" type="button" data-print-roll="${s.roll}">Print</button>
+              ${
+                blocked
+                  ? `<span class="chip blocked">Blocked</span>`
+                  : `<button class="chip print-mini" type="button" data-print-roll="${s.roll}">Print</button>`
+              }
             </span>
           </div>`;
-      })
-      .join("");
+        })
+        .join("");
+    }
 
-    el.mobilePick.innerHTML = state.students
-      .map(
-        (s) =>
-          `<option value="${s.roll}" ${s.roll === state.selectedRoll ? "selected" : ""}>${s.roll}. ${escapeHtml(s.name)}</option>`
-      )
-      .join("");
+    if (el.mobilePick) {
+      el.mobilePick.innerHTML = state.students
+        .map(
+          (s) =>
+            `<option value="${s.roll}" ${s.roll === state.selectedRoll ? "selected" : ""}>${s.roll}. ${escapeHtml(s.name)}</option>`
+        )
+        .join("");
+    }
   }
 
   function escapeHtml(text) {
@@ -371,7 +418,15 @@
       .map((m, i) => {
         const pct = m.total ? (m.obtained / m.total) * 100 : 0;
         const g = subjectGrade(pct);
-        return `<tr>
+        const bad =
+          !Number.isFinite(Number(m.obtained)) ||
+          Number(m.obtained) < 0 ||
+          (Number(m.total) > 0 && Number(m.obtained) > Number(m.total));
+        const failedSubject = Number(m.total) > 0 && pct < PASS_MARK;
+        const rowClass = [bad ? "mark-bad" : "", failedSubject ? "mark-fail" : ""]
+          .filter(Boolean)
+          .join(" ");
+        return `<tr class="${rowClass}">
           <td>${i + 1}</td>
           <td class="sub">${escapeHtml(m.subject)}</td>
           <td>${m.total}</td>
@@ -382,6 +437,16 @@
       })
       .join("");
 
+    const failed = failedSubjects(student);
+    const failNote = failed.length
+      ? `<p class="fail-note">Failed in ${failed
+          .map(
+            (m) =>
+              `${escapeHtml(m.subject)} (${formatPct(m.total ? (m.obtained / m.total) * 100 : 0)})`
+          )
+          .join(", ")}</p>`
+      : "";
+
     const gradeLine = (state.grading || [])
       .map(
         (g) =>
@@ -389,8 +454,11 @@
       )
       .join("");
 
+    const subjectCount = (student.marks || []).length;
+    const marksDensity = densityClassForCount(subjectCount);
+
     return `
-      <article class="result-card design-${state.design || "classic"}" data-roll="${student.roll}">
+      <article class="result-card ${marksDensity}" data-roll="${student.roll}" data-subjects="${subjectCount}">
         <svg class="ornament tl" viewBox="0 0 80 80"><path fill="none" stroke="currentColor" stroke-width="2.2" d="M8 72 V18 Q8 8 18 8 H72"/><path fill="none" stroke="currentColor" stroke-width="1.2" d="M16 72 V24 Q16 16 24 16 H72"/><circle cx="18" cy="18" r="2.4" fill="currentColor"/><path fill="currentColor" d="M28 12c6 0 10 6 10 6s4-6 10-6c-2 8-10 11-10 11S30 20 28 12z"/></svg>
         <svg class="ornament tr" viewBox="0 0 80 80"><path fill="none" stroke="currentColor" stroke-width="2.2" d="M8 72 V18 Q8 8 18 8 H72"/><path fill="none" stroke="currentColor" stroke-width="1.2" d="M16 72 V24 Q16 16 24 16 H72"/><circle cx="18" cy="18" r="2.4" fill="currentColor"/><path fill="currentColor" d="M28 12c6 0 10 6 10 6s4-6 10-6c-2 8-10 11-10 11S30 20 28 12z"/></svg>
         <svg class="ornament bl" viewBox="0 0 80 80"><path fill="none" stroke="currentColor" stroke-width="2.2" d="M8 72 V18 Q8 8 18 8 H72"/><path fill="none" stroke="currentColor" stroke-width="1.2" d="M16 72 V24 Q16 16 24 16 H72"/><circle cx="18" cy="18" r="2.4" fill="currentColor"/><path fill="currentColor" d="M28 12c6 0 10 6 10 6s4-6 10-6c-2 8-10 11-10 11S30 20 28 12z"/></svg>
@@ -401,7 +469,7 @@
               <img src="${(window.CARD_IMAGES && window.CARD_IMAGES.logo) || "assets/school-logo.png"}" alt="School logo" />
             </div>
             <div class="school-block">
-              <p class="kicker">Knowledge · Character · Excellence</p>
+              <p class="kicker">Unity · Faith · Discipline</p>
               <h2>${escapeHtml(school.name)}</h2>
               <p class="exam">${escapeHtml(school.examCurrent)}</p>
               <div class="badge">Consolidated Result Statement</div>
@@ -423,35 +491,38 @@
             <div class="info-row"><span class="lbl">Admission No</span><span class="val ${student.admissionNo ? "" : "empty"}">${admission}</span></div>
             <div class="info-row"><span class="lbl">Session</span><span class="val">${escapeHtml(sessionYear(school))}</span></div>
           </div>
-          <h3 class="section-title">Statement of Marks</h3>
-          <table class="marks">
-            <thead>
-              <tr>
-                <th>Sr.</th>
-                <th>Subject</th>
-                <th>Total</th>
-                <th>Obtained</th>
-                <th>%</th>
-                <th>Grade</th>
-              </tr>
-            </thead>
-            <tbody>${markRows}</tbody>
-            <tfoot>
-              <tr>
-                <td colspan="2">TOTAL</td>
-                <td>${student.total}</td>
-                <td>${student.obtained}</td>
-                <td>${formatPct(student.percentage)}</td>
-                <td class="${gradeClass(student.grade)}">${escapeHtml(student.grade)}</td>
-              </tr>
-            </tfoot>
-          </table>
-          <div class="summary">
-            <div class="box"><span>Obtained</span><b>${student.obtained} / ${student.total}</b></div>
-            <div class="box"><span>Percentage</span><b>${formatPct(student.percentage)}</b></div>
-            <div class="box"><span>Grade</span><b>${escapeHtml(student.grade)}</b></div>
-            <div class="box"><span>Position</span><b>${ordinal(student.position)}</b></div>
-            <div class="box ${statusClass}"><span>Status</span><b>${escapeHtml(student.result)}</b></div>
+          <div class="marks-zone">
+            <h3 class="section-title">Statement of Marks</h3>
+            <table class="marks">
+              <thead>
+                <tr>
+                  <th>Sr.</th>
+                  <th>Subject</th>
+                  <th>Total</th>
+                  <th>Obtained</th>
+                  <th>%</th>
+                  <th>Grade</th>
+                </tr>
+              </thead>
+              <tbody>${markRows}</tbody>
+              <tfoot>
+                <tr>
+                  <td colspan="2">TOTAL</td>
+                  <td>${student.total}</td>
+                  <td>${student.obtained}</td>
+                  <td>${formatPct(student.percentage)}</td>
+                  <td class="${gradeClass(student.grade)}">${escapeHtml(student.grade)}</td>
+                </tr>
+              </tfoot>
+            </table>
+            ${failNote}
+            <div class="summary">
+              <div class="box"><span>Obtained</span><b>${student.obtained} / ${student.total}</b></div>
+              <div class="box"><span>Percentage</span><b>${formatPct(student.percentage)}</b></div>
+              <div class="box"><span>Grade</span><b>${escapeHtml(student.grade)}</b></div>
+              <div class="box"><span>Position</span><b>${ordinal(student.position)}</b></div>
+              <div class="box ${statusClass}"><span>Status</span><b>${escapeHtml(student.result)}</b></div>
+            </div>
           </div>
           <div class="lower">
             <div class="panel panel-grades">
@@ -465,11 +536,15 @@
           </div>
           <div class="signs">
             <div class="sign">
+              <div class="sign-space" aria-hidden="true"></div>
               <div class="line"></div>
               <div class="who">${escapeHtml(school.teacher)}</div>
               <div class="role">${escapeHtml(school.teacherTitle)}</div>
             </div>
-            <div class="sign">
+            <div class="sign sign-principal">
+              <div class="sign-space">
+                <img class="sign-img" src="${(window.CARD_IMAGES && window.CARD_IMAGES.principalSign) || "assets/principal-sign.png"}" alt="Principal signature" />
+              </div>
               <div class="line"></div>
               <div class="who">${escapeHtml(school.principal)}</div>
               <div class="role">${escapeHtml(school.principalTitle)}</div>
@@ -477,25 +552,9 @@
             <img class="seal" src="${(window.CARD_IMAGES && window.CARD_IMAGES.seal) || "assets/school-seal.png"}" alt="Principal office seal" />
           </div>
         </div>
-        <p class="footnote">This computer-generated result card is issued by ${escapeHtml(school.name)}.</p>
       </article>`;
   }
 
-
-  function syncDesignButtons() {
-    const buttons = document.querySelectorAll("#designBtns .design-btn");
-    buttons.forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.design === state.design);
-    });
-  }
-
-  function setDesign(design) {
-    if (!DESIGNS.includes(design)) return;
-    state.design = design;
-    localStorage.setItem(DESIGN_KEY, design);
-    syncDesignButtons();
-    renderCard();
-  }
 
   function navList() {
     const rows = filteredStudents();
@@ -517,6 +576,189 @@
     if (el.btnNextStudent) el.btnNextStudent.disabled = one;
   }
 
+  function rankedStudentsList() {
+    assignPositions(state.students);
+    return [...state.students].sort((a, b) => {
+      const byPos = Number(a.position || 0) - Number(b.position || 0);
+      if (byPos) return byPos;
+      const byPct = Number(b.percentage || 0) - Number(a.percentage || 0);
+      if (byPct) return byPct;
+      const byMarks = Number(b.obtained || 0) - Number(a.obtained || 0);
+      if (byMarks) return byMarks;
+      return Number(a.roll || 0) - Number(b.roll || 0);
+    });
+  }
+
+  function syncViewChrome() {
+    const isTab = state.viewMode === "tabulation";
+    document.body.classList.toggle("view-tabulation", isTab);
+    document.body.classList.toggle("view-card", !isTab);
+    const btnCard = document.getElementById("btnViewCard");
+    const btnTab = document.getElementById("btnViewTabulation");
+    if (btnCard) btnCard.classList.toggle("active", !isTab);
+    if (btnTab) btnTab.classList.toggle("active", isTab);
+    const nav = document.getElementById("studentNav");
+    if (nav) nav.hidden = isTab;
+    const btnPrint = document.getElementById("btnPrint");
+    const btnPrintAll = document.getElementById("btnPrintAll");
+    const btnPrintTab = document.getElementById("btnPrintTabulation");
+    if (btnPrint) btnPrint.hidden = isTab;
+    if (btnPrintAll) btnPrintAll.hidden = isTab;
+    if (btnPrintTab) btnPrintTab.hidden = !isTab;
+  }
+
+  function setViewMode(mode) {
+    state.viewMode = mode === "tabulation" ? "tabulation" : "card";
+    localStorage.setItem(VIEW_KEY, state.viewMode);
+    syncViewChrome();
+    renderAll();
+  }
+
+  function tabulationHTML() {
+    const school = state.school || {};
+    const subjects = state.subjects || [];
+    const students = rankedStudentsList().map(mergeStudent);
+    const cls = splitClass(school.className || state.selectedClass || "Class");
+    const classLabel = cls.section ? `${cls.name}-${cls.section}` : cls.name || school.className || "Class";
+    const passCount = students.filter((s) => String(s.result || "").toUpperCase() === "PASS").length;
+    const failCount = students.filter((s) => String(s.result || "").toUpperCase() === "FAIL").length;
+    const subjectHeads = subjects
+      .map((s) => `<th class="sub-col">${escapeHtml(s.name)}${s.total ? `<small>/${s.total}</small>` : ""}</th>`)
+      .join("");
+
+    const rows = students
+      .map((s) => {
+        const markCells = subjects
+          .map((sub) => {
+            const hit = (s.marks || []).find((m) => subjectKey(m.subject) === subjectKey(sub.name));
+            const val = hit ? hit.obtained : "—";
+            return `<td>${val}</td>`;
+          })
+          .join("");
+        const status = String(s.result || "").toUpperCase();
+        return `
+          <tr class="${status === "FAIL" ? "row-fail" : ""}">
+            <td class="pos">${ordinal(s.position)}</td>
+            <td class="roll">${s.roll}</td>
+            <td class="name">${escapeHtml(s.name)}</td>
+            <td class="father">${escapeHtml(s.fatherName || "—")}</td>
+            ${markCells}
+            <td class="num">${s.obtained}</td>
+            <td class="num">${s.total}</td>
+            <td class="num">${formatPct(s.percentage)}</td>
+            <td class="grade">${escapeHtml(s.grade || "—")}</td>
+            <td class="result ${status === "PASS" ? "pass" : "fail"}">${escapeHtml(s.result || "—")}</td>
+          </tr>`;
+      })
+      .join("");
+
+    return `
+      <section class="tabulation-sheet" id="tabulationSheet">
+        <header class="tab-head">
+          <img class="tab-logo" src="${(window.CARD_IMAGES && window.CARD_IMAGES.logo) || "assets/school-logo.png"}" alt="" />
+          <div class="tab-titles">
+            <h1>${escapeHtml(school.name || "GOVT. HIGH SCHOOL ARRIYAN")}</h1>
+            <p class="tab-exam">${escapeHtml(school.examCurrent || "")}</p>
+            <h2>Class Tabulation Sheet</h2>
+            <p class="tab-meta">
+              <span>Class: <b>${escapeHtml(classLabel)}</b></span>
+              <span>Session: <b>${escapeHtml(sessionYear(school))}</b></span>
+              <span>Students: <b>${students.length}</b></span>
+              <span>Pass: <b>${passCount}</b></span>
+              <span>Fail: <b>${failCount}</b></span>
+              <span>Teacher: <b>${escapeHtml(school.teacher || "—")}</b></span>
+            </p>
+          </div>
+        </header>
+        <div class="tab-table-wrap">
+          <table class="tabulation">
+            <thead>
+              <tr>
+                <th>Pos</th>
+                <th>Roll</th>
+                <th class="name">Student Name</th>
+                <th class="father">Father’s Name</th>
+                ${subjectHeads}
+                <th>Obt.</th>
+                <th>Total</th>
+                <th>%</th>
+                <th>Grade</th>
+                <th>Result</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rows || `<tr><td colspan="${8 + subjects.length}" class="empty-row">No students in this class.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+        <p class="tab-note">Students are listed by position (highest marks first). Tied marks share the same position.</p>
+      </section>`;
+  }
+
+  function renderTabulation() {
+    syncNavButtons();
+    if (!state.students.length) {
+      el.cardHost.innerHTML = `
+        <div class="empty-state">
+          <img src="assets/school-logo.png" alt="" />
+          <h2>No class data</h2>
+          <p>Import <b>import-workbook.xlsx</b> to build the tabulation sheet.</p>
+        </div>`;
+      return;
+    }
+    el.cardHost.innerHTML = tabulationHTML();
+    fitTabulationToWindow();
+    el.cardHost.querySelectorAll("img").forEach((img) => {
+      if (!img.complete) img.addEventListener("load", fitTabulationToWindow, { once: true });
+    });
+  }
+
+  const DENSITY_STEPS = ["", "marks-dense-sm", "marks-dense-md", "marks-dense-lg", "marks-dense-xl"];
+
+  function densityClassForCount(subjectCount) {
+    if (subjectCount >= 15) return "marks-dense-xl";
+    if (subjectCount >= 12) return "marks-dense-lg";
+    if (subjectCount >= 9) return "marks-dense-md";
+    if (subjectCount >= 7) return "marks-dense-sm";
+    return "";
+  }
+
+  function equalizeCardLayout(root) {
+    const card = root?.querySelector?.(".result-card") || root;
+    if (!card || !card.classList?.contains("result-card")) return;
+    const inner = card.querySelector(".card-inner");
+    if (!inner) return;
+
+    const fits = () => {
+      const limit = inner.clientHeight || 0;
+      if (!limit) return true;
+      const overflow = inner.scrollHeight - limit > 1.5;
+      const seal = card.querySelector(".seal");
+      const borderPad = 5.5; // mm visual inset of decorative frame
+      if (seal) {
+        const cardRect = card.getBoundingClientRect();
+        const sealRect = seal.getBoundingClientRect();
+        const pxPerMm = cardRect.height / 297;
+        const bottomLimit = cardRect.bottom - borderPad * pxPerMm;
+        if (sealRect.bottom > bottomLimit + 1) return false;
+      }
+      return !overflow;
+    };
+
+    let step = DENSITY_STEPS.indexOf(
+      DENSITY_STEPS.find((c) => c && card.classList.contains(c)) || ""
+    );
+    if (step < 0) step = 0;
+
+    let guard = 0;
+    while (!fits() && step < DENSITY_STEPS.length - 1 && guard < 6) {
+      if (DENSITY_STEPS[step]) card.classList.remove(DENSITY_STEPS[step]);
+      step += 1;
+      card.classList.add(DENSITY_STEPS[step]);
+      guard += 1;
+    }
+  }
+
   function renderCard() {
     const student = selectedStudent();
     syncNavButtons();
@@ -527,15 +769,108 @@
           <h2>No student data</h2>
           <p>Import <b>import-workbook.xlsx</b>. The Source sheet has class teachers, subjects and totals. Each other sheet is one class.</p>
         </div>`;
+      fitPreviewCard();
       return;
     }
-    el.cardHost.innerHTML = cardHTML(student);
+    const blockReason = printBlockReason(student);
+    const blockBanner = blockReason
+      ? `<div class="print-block-banner no-print">${escapeHtml(blockReason)} — result card will not print.</div>`
+      : "";
+    el.cardHost.innerHTML = `${blockBanner}<div class="card-stage"><div class="card-stage-inner">${cardHTML(student)}</div></div>`;
+    equalizeCardLayout(el.cardHost);
+    fitPreviewCard();
+    el.cardHost.querySelectorAll("img").forEach((img) => {
+      if (!img.complete) {
+        img.addEventListener(
+          "load",
+          () => {
+            equalizeCardLayout(el.cardHost);
+            fitPreviewCard();
+          },
+          { once: true }
+        );
+      }
+    });
+  }
+
+  function fitPreviewCard() {
+    const host = el.cardHost;
+    if (!host) return;
+    const stage = host.querySelector(".card-stage");
+    const inner = host.querySelector(".card-stage-inner");
+    const card = host.querySelector(".result-card");
+    if (!stage || !inner || !card) {
+      host.style.removeProperty("--card-scale");
+      return;
+    }
+    const pad = 16;
+    const avail = Math.max(0, (host.clientWidth || host.parentElement?.clientWidth || window.innerWidth) - pad);
+    const cardW = card.offsetWidth || inner.offsetWidth || Math.round((210 * 96) / 25.4);
+    const scale = Math.min(1, avail / cardW);
+    host.style.setProperty("--card-scale", String(Number.isFinite(scale) && scale > 0 ? scale : 1));
+  }
+
+  function fitTabulationToWindow() {
+    const host = el.cardHost;
+    if (!host || state.viewMode !== "tabulation") return;
+    const sheet = host.querySelector(".tabulation-sheet");
+    if (!sheet) return;
+
+    sheet.style.transform = "none";
+    sheet.style.width = "100%";
+    sheet.style.maxWidth = "100%";
+
+    const table = sheet.querySelector("table.tabulation");
+    const cols = table ? table.querySelectorAll("thead th").length : 8;
+    let size = 12;
+    if (cols > 18) size = 7.5;
+    else if (cols > 14) size = 8.5;
+    else if (cols > 11) size = 9.5;
+    else if (cols > 8) size = 10.5;
+    if (table) {
+      table.style.fontSize = `${size}px`;
+      table.style.width = "100%";
+      table.style.minWidth = "0";
+      table.style.tableLayout = "auto";
+      table.querySelectorAll("th.name, th.father, td.name, td.father").forEach((cell) => {
+        cell.style.whiteSpace = "nowrap";
+        cell.style.width = "1%";
+        cell.style.minWidth = "max-content";
+        cell.style.maxWidth = "none";
+        cell.style.overflow = "visible";
+        cell.style.textOverflow = "clip";
+      });
+    }
+
+    const canvas = host.closest(".canvas") || host.parentElement;
+    const availW = Math.max(240, (canvas?.clientWidth || host.clientWidth || window.innerWidth) - 20);
+    const naturalW = Math.max(sheet.scrollWidth, sheet.offsetWidth);
+    let scale = naturalW > 0 ? Math.min(1, availW / naturalW) : 1;
+    if (!Number.isFinite(scale) || scale <= 0) scale = 1;
+
+    if (scale < 0.999) {
+      sheet.style.transformOrigin = "top left";
+      sheet.style.transform = `scale(${scale})`;
+      sheet.style.width = `${100 / scale}%`;
+      host.style.minHeight = `${Math.ceil(sheet.offsetHeight * scale) + 8}px`;
+    } else {
+      sheet.style.transform = "none";
+      sheet.style.width = "100%";
+      host.style.minHeight = "";
+    }
+  }
+
+  function fitWorkspace() {
+    if (state.viewMode === "tabulation") fitTabulationToWindow();
+    else fitPreviewCard();
   }
 
   function renderAll() {
+    syncViewChrome();
     renderStats();
     renderList();
-    renderCard();
+    if (state.viewMode === "tabulation") renderTabulation();
+    else renderCard();
   }
 
   function selectRoll(roll) {
@@ -831,23 +1166,38 @@
     });
   }
 
+  async function ensureNamedChildFolder(root, names) {
+    const current = String(root.name || "").toLowerCase();
+    if (names.some((n) => n.toLowerCase() === current)) return root;
+    for (const name of names) {
+      try {
+        return await root.getDirectoryHandle(name, { create: false });
+      } catch {
+        /* try next name */
+      }
+    }
+    return root.getDirectoryHandle(names[0], { create: true });
+  }
+
+  function allClassFolderLabels() {
+    return (state.classes || [])
+      .map((c) => {
+        const parts = splitClass(c.name || c.id || "");
+        const label = parts.section ? `${parts.name}-${parts.section}` : parts.name || c.id || "";
+        return safeFileName(String(label).replace(/\s+/g, "-"));
+      })
+      .filter(Boolean);
+  }
+
   async function ensureClassPhotoFolder(photosRoot) {
+    if (!photosRoot) return null;
     return photosRoot.getDirectoryHandle(classFolderName(), { create: true });
   }
 
   async function pickPhotosFolder() {
-    if (!window.showDirectoryPicker) {
-      alert("Use Chrome or Edge to link the photos folder. You can also copy files yourself into photos / class / roll.ext");
-      return null;
-    }
-    const dir = await window.showDirectoryPicker({
-      id: "sips-photos-folder",
-      mode: "readwrite",
-      startIn: "documents",
-    });
-    await storeHandle("photosDir", dir);
-    await ensureClassPhotoFolder(dir);
-    return dir;
+    // One project pick wires Photos + Result Card + Tabulation Sheets
+    const folders = await pickSaveFolders();
+    return folders?.photos || (await loadHandle("photosDir"));
   }
 
   async function folderIfUsable(handle, { withGesture = false } = {}) {
@@ -867,14 +1217,123 @@
 
   async function getPhotosFolder({ prompt = false, withGesture = false } = {}) {
     if (!window.showDirectoryPicker) return null;
-    const dir = await folderIfUsable(await loadHandle("photosDir"), { withGesture: withGesture || prompt });
-    if (dir) return dir;
-    if (prompt) return pickPhotosFolder();
+    let dir = await folderIfUsable(await loadHandle("photosDir"), { withGesture: withGesture || prompt });
+    if (!dir) {
+      const project = await folderIfUsable(state.projectDir || (await loadHandle("projectDir")), {
+        withGesture: withGesture || prompt,
+      });
+      if (project) {
+        try {
+          dir = await ensureNamedChildFolder(project, ["Photos", "photos"]);
+          await storeHandle("photosDir", dir);
+        } catch {
+          dir = null;
+        }
+      }
+    }
+    if (dir) {
+      try {
+        await ensureClassPhotoFolder(dir);
+      } catch {
+        /* ignore */
+      }
+      return dir;
+    }
+    if (prompt || withGesture) return pickPhotosFolder();
     return null;
   }
 
+  /**
+   * Create Photos / Result Card / Tabulation Sheets folders for every class
+   * in the loaded workbook (not just the selected one).
+   */
+  async function ensureCurrentClassFoldersQuiet() {
+    const names = allClassFolderLabels();
+    if (!names.length) return;
+    try {
+      const [photos, resultCard, tabulation] = await Promise.all([
+        folderIfUsable(state.photosDir || (await loadHandle("photosDir"))),
+        folderIfUsable(state.resultCardDir || (await loadSaveDir())),
+        folderIfUsable(state.tabulationDir || (await loadHandle("tabulationDir"))),
+      ]);
+      if (photos) {
+        state.photosDir = photos;
+        await ensureAllClassFoldersUnder(photos, names);
+      }
+      if (resultCard) {
+        state.resultCardDir = resultCard;
+        await ensureAllClassFoldersUnder(resultCard, names);
+      }
+      if (tabulation) {
+        state.tabulationDir = tabulation;
+        await ensureAllClassFoldersUnder(tabulation, names);
+      }
+    } catch {
+      /* no permission yet */
+    }
+  }
+
+  /**
+   * Called from the Import Excel change handler while the click still counts
+   * as a user gesture, so folder permission can be granted and the class
+   * folders can then be created automatically after parsing.
+   */
+  async function prepareImportFolders() {
+    if (!window.showDirectoryPicker) return null;
+    try {
+      let photos = await folderIfUsable(state.photosDir || (await loadHandle("photosDir")), {
+        withGesture: true,
+      });
+      let resultCard = await folderIfUsable(state.resultCardDir || (await loadSaveDir()), {
+        withGesture: true,
+      });
+      let tabulation = await folderIfUsable(state.tabulationDir || (await loadHandle("tabulationDir")), {
+        withGesture: true,
+      });
+      const project = await folderIfUsable(state.projectDir || (await loadHandle("projectDir")), {
+        withGesture: true,
+      });
+
+      if (project && (!photos || !resultCard || !tabulation)) {
+        state.projectDir = project;
+        if (!photos) photos = await ensureNamedChildFolder(project, ["Photos", "photos"]);
+        if (!resultCard) resultCard = await ensureNamedChildFolder(project, ["Result Card", "ResultCard"]);
+        if (!tabulation) {
+          tabulation = await ensureNamedChildFolder(project, [
+            "Tabulation Sheets",
+            "TabulationSheets",
+            "Tabulation",
+          ]);
+        }
+      }
+
+      // First run: ask once for the project folder; afterwards it is silent.
+      if (!photos && !resultCard && !tabulation) {
+        return await pickSaveFolders();
+      }
+
+      if (photos) {
+        state.photosDir = photos;
+        await storeHandle("photosDir", photos);
+      }
+      if (resultCard) {
+        state.resultCardDir = resultCard;
+        await storeSaveDir(resultCard);
+      }
+      if (tabulation) {
+        state.tabulationDir = tabulation;
+        await storeHandle("tabulationDir", tabulation);
+      }
+      return { photos, resultCard, tabulation };
+    } catch (err) {
+      if (err && (err.name === "AbortError" || isPickerGestureError(err))) return null;
+      console.warn("Folder setup skipped:", err);
+      return null;
+    }
+  }
+
   async function savePhotoToDisk(roll, file, photosRoot) {
-    const dir = photosRoot || (await getPhotosFolder({ prompt: false }));
+    const dir = photosRoot || (await getPhotosFolder({ prompt: true, withGesture: true }));
     if (!dir) return "";
     const classDir = await ensureClassPhotoFolder(dir);
     const ext = photoExtFromFile(file);
@@ -1037,8 +1496,9 @@
     }
     let photosRoot = null;
     try {
-      photosRoot = await getPhotosFolder({ prompt: false, withGesture: true });
-    } catch {
+      photosRoot = await getPhotosFolder({ prompt: true, withGesture: true });
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
       photosRoot = null;
     }
     let displayUrl = "";
@@ -1080,7 +1540,7 @@
     if (previewFailed && photoFile) {
       alert("Photo saved as " + photoFile + ". This browser cannot preview that format, but it is stored by roll number.");
     } else if (!photoFile) {
-      alert("Photo is on the card. Click Set Photos Folder and choose the photos folder so it is also saved as photos / " + classFolderName() + " / " + student.roll + ".");
+      alert("Photo is on the card, but could not save into Photos / " + classFolderName() + " / " + student.roll + ". Use Chrome or Edge and allow the Photos folder when asked.");
     }
   }
 
@@ -1133,6 +1593,18 @@
         if (dataUrl) img.setAttribute("src", dataUrl);
       })
     );
+  }
+
+  async function ensurePrincipalSignEmbedded() {
+    window.CARD_IMAGES = window.CARD_IMAGES || {};
+    const current = window.CARD_IMAGES.principalSign || "";
+    if (current.startsWith("data:")) return current;
+    const dataUrl = await srcToDataUrl("assets/principal-sign.png");
+    if (dataUrl) {
+      window.CARD_IMAGES.principalSign = dataUrl;
+      return dataUrl;
+    }
+    return current || "assets/principal-sign.png";
   }
 
   function waitForImages(root, timeoutMs = 4000) {
@@ -1202,42 +1674,138 @@
     return storeHandle("resultCardDir", handle);
   }
 
-  async function pickResultCardFolder() {
-    if (!window.showDirectoryPicker) {
-      alert("This browser cannot save into a folder. PDFs will download instead. Use Chrome or Edge.");
-      return null;
-    }
-    const dir = await window.showDirectoryPicker({
-      id: "sips-result-card-folder",
-      mode: "readwrite",
-      startIn: "documents",
-    });
-    state.resultCardDir = dir;
-    await storeSaveDir(dir);
-    return dir;
-  }
-
-  async function restoreResultCardFolder() {
+  async function ensureClassSaveFolders(folders) {
+    if (!folders) return;
+    // Nothing imported yet — don't create a placeholder "Class" folder.
+    if (!state.school?.className) return;
+    const name = classFolderName();
+    if (!name) return;
     try {
-      const stored = await loadSaveDir();
-      if (stored) state.resultCardDir = stored;
+      if (folders.resultCard) await folders.resultCard.getDirectoryHandle(name, { create: true });
+    } catch {
+      /* ignore */
+    }
+    try {
+      if (folders.tabulation) await folders.tabulation.getDirectoryHandle(name, { create: true });
+    } catch {
+      /* ignore */
+    }
+    try {
+      if (folders.photos) await folders.photos.getDirectoryHandle(name, { create: true });
     } catch {
       /* ignore */
     }
   }
 
-  async function acquireResultCardFolderOnClick() {
-    if (state.resultCardDir) {
-      const ok = await folderIfUsable(state.resultCardDir, { withGesture: true });
-      if (ok) {
-        state.resultCardDir = ok;
-        return ok;
-      }
-      state.resultCardDir = null;
+  async function wireProjectFolders(picked) {
+    const resultCard = await ensureNamedChildFolder(picked, ["Result Card", "ResultCard"]);
+    const tabulation = await ensureNamedChildFolder(picked, [
+      "Tabulation Sheets",
+      "TabulationSheets",
+      "Tabulation",
+    ]);
+    const photos = await ensureNamedChildFolder(picked, ["Photos", "photos"]);
+    state.projectDir = picked;
+    state.resultCardDir = resultCard;
+    state.tabulationDir = tabulation;
+    state.photosDir = photos;
+    await storeHandle("projectDir", picked);
+    await storeSaveDir(resultCard);
+    await storeHandle("tabulationDir", tabulation);
+    await storeHandle("photosDir", photos);
+    const classNames = allClassFolderLabels();
+    await ensureAllClassFoldersUnder(resultCard, classNames);
+    await ensureAllClassFoldersUnder(tabulation, classNames);
+    await ensureAllClassFoldersUnder(photos, classNames);
+    await ensureClassSaveFolders({ resultCard, tabulation, photos });
+    return { resultCard, tabulation, photos, project: picked };
+  }
+
+  async function pickSaveFolders() {
+    if (!window.showDirectoryPicker) {
+      alert("This browser cannot save into a folder. PDFs will download instead. Use Chrome or Edge.");
+      return null;
     }
+    alert(
+      "Select the Examination Result Card project folder once.\n\nA folder is then created automatically for every class in your Excel file:\n• Photos / class /\n• Result Card / class /\n• Tabulation Sheets / class /\n\nPDFs and student photos are saved inside those class folders."
+    );
+    const picked = await window.showDirectoryPicker({
+      id: "sips-project-folder",
+      mode: "readwrite",
+      startIn: "documents",
+    });
+    return wireProjectFolders(picked);
+  }
+
+  async function restoreSaveFolders() {
+    try {
+      const [resultCard, tabulation, project, photos] = await Promise.all([
+        loadSaveDir(),
+        loadHandle("tabulationDir"),
+        loadHandle("projectDir"),
+        loadHandle("photosDir"),
+      ]);
+      if (resultCard) state.resultCardDir = resultCard;
+      if (tabulation) state.tabulationDir = tabulation;
+      if (project) state.projectDir = project;
+      if (photos) state.photosDir = photos;
+      await ensureCurrentClassFoldersQuiet();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  async function resolveSaveFoldersFromProject(project) {
+    if (!project) return null;
+    return wireProjectFolders(project);
+  }
+
+  async function acquireSaveFoldersOnClick() {
+    let resultCard = await folderIfUsable(state.resultCardDir || (await loadSaveDir()), {
+      withGesture: true,
+    });
+    let tabulation = await folderIfUsable(state.tabulationDir || (await loadHandle("tabulationDir")), {
+      withGesture: true,
+    });
+    let photos = await folderIfUsable(state.photosDir || (await loadHandle("photosDir")), {
+      withGesture: true,
+    });
+
+    if (resultCard && tabulation) {
+      state.resultCardDir = resultCard;
+      state.tabulationDir = tabulation;
+      if (photos) state.photosDir = photos;
+      else {
+        const project = await folderIfUsable(state.projectDir || (await loadHandle("projectDir")), {
+          withGesture: true,
+        });
+        if (project) {
+          photos = await ensureNamedChildFolder(project, ["Photos", "photos"]);
+          state.photosDir = photos;
+          await storeHandle("photosDir", photos);
+        }
+      }
+      await ensureAllClassFoldersUnder(resultCard, allClassFolderLabels());
+      await ensureAllClassFoldersUnder(tabulation, allClassFolderLabels());
+      if (photos) await ensureAllClassFoldersUnder(photos, allClassFolderLabels());
+      await ensureClassSaveFolders({ resultCard, tabulation, photos });
+      return { resultCard, tabulation, photos };
+    }
+
+    const project = await folderIfUsable(state.projectDir || (await loadHandle("projectDir")), {
+      withGesture: true,
+    });
+    if (project) {
+      try {
+        return await resolveSaveFoldersFromProject(project);
+      } catch {
+        /* fall through to picker */
+      }
+    }
+
     if (!window.showDirectoryPicker) return null;
     try {
-      return await pickResultCardFolder();
+      return await pickSaveFolders();
     } catch (err) {
       if (err && (err.name === "AbortError" || isPickerGestureError(err))) return null;
       throw err;
@@ -1252,12 +1820,17 @@
     );
   }
 
-  async function getClassPdfDirectory(root) {
-    let base = root;
-    if (String(root.name || "").toLowerCase() !== "result card") {
-      base = await root.getDirectoryHandle("Result Card", { create: true });
+  async function ensureAllClassFoldersUnder(root, names) {
+    if (!root || !names?.length) return;
+    for (const raw of names) {
+      const label = safeFileName(String(raw || "").replace(/\s+/g, "-")) || "";
+      if (!label) continue;
+      try {
+        await root.getDirectoryHandle(label, { create: true });
+      } catch {
+        /* ignore */
+      }
     }
-    return base.getDirectoryHandle(classFolderName(), { create: true });
   }
 
   async function writePdfFile(pdf, fileName, dir) {
@@ -1267,8 +1840,9 @@
         pdf.save(fileName);
         return "download";
       }
-      const classDir = await getClassPdfDirectory(dir);
-      const fileHandle = await classDir.getFileHandle(fileName, { create: true });
+      // Save into class subfolder: Result Card / Class / or Tabulation Sheets / Class /
+      const target = await dir.getDirectoryHandle(classFolderName(), { create: true });
+      const fileHandle = await target.getFileHandle(fileName, { create: true });
       const writable = await fileHandle.createWritable();
       await writable.write(blob);
       await writable.close();
@@ -1278,6 +1852,7 @@
         pdf.save(fileName);
         return "download";
       }
+      console.warn(err);
       pdf.save(fileName);
       return "download";
     }
@@ -1323,11 +1898,27 @@
       onclone: (doc) => {
         doc.querySelectorAll(".seal").forEach((el) => {
           el.style.mixBlendMode = "normal";
+          el.style.filter = "grayscale(1)";
+          el.style.opacity = "1";
+        });
+        doc.querySelectorAll(".sign-img").forEach((el) => {
+          el.style.display = "block";
+          el.style.visibility = "visible";
+          el.style.opacity = "1";
+          el.style.maxHeight = "18mm";
         });
         doc.querySelectorAll("img").forEach((img) => {
-          const src = img.getAttribute("src") || "";
           if (img.closest(".photo-frame")) return;
-          if (src && !src.startsWith("data:")) img.remove();
+          if (img.classList.contains("sign-img") || img.classList.contains("seal")) return;
+          if (img.closest(".logo-wrap")) return;
+          const src = img.getAttribute("src") || "";
+          if (
+            src &&
+            !src.startsWith("data:") &&
+            !/principal-sign|school-logo|school-seal/i.test(src)
+          ) {
+            img.remove();
+          }
         });
       },
     };
@@ -1369,6 +1960,8 @@
 
       pdf = createA4PortraitPdf();
 
+      await ensurePrincipalSignEmbedded();
+
       for (let i = 0; i < students.length; i += 1) {
         setPrintStatus(`Creating A4 portrait PDF… ${i + 1} of ${students.length}`);
         stage.innerHTML = cardHTML(students[i]);
@@ -1379,6 +1972,12 @@
         if (caption) caption.remove();
         await embedCardImages(stage);
         await waitForImages(stage, 4000);
+        // Force principal sign into the capture DOM as data URL
+        const signImg = stage.querySelector(".sign-img");
+        if (signImg && window.CARD_IMAGES?.principalSign) {
+          signImg.setAttribute("src", window.CARD_IMAGES.principalSign);
+        }
+        equalizeCardLayout(card);
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
         let rawCanvas;
@@ -1412,6 +2011,9 @@
       if (saved === "folder") {
         setPrintStatus(`Saved in Result Card / ${className} / ${fileName}`);
         await new Promise((r) => setTimeout(r, 900));
+      } else {
+        setPrintStatus(`Downloaded ${fileName}`);
+        await new Promise((r) => setTimeout(r, 700));
       }
     } catch (err) {
       console.error(err);
@@ -1440,9 +2042,15 @@
       alert("Select a student first.");
       return;
     }
+    const reason = printBlockReason(student);
+    if (reason) {
+      alert(`Cannot print result card.\n\n${reason}\n\nThis roll is blocked until obtained marks are corrected (must be 0 to total).`);
+      return;
+    }
     let saveDir = null;
     try {
-      saveDir = await acquireResultCardFolderOnClick();
+      const folders = await acquireSaveFoldersOnClick();
+      saveDir = folders?.resultCard || null;
     } catch {
       saveDir = null;
     }
@@ -1450,13 +2058,184 @@
   }
 
   async function printAll() {
+    const blocked = state.students.filter(isPrintBlocked);
+    const printable = printableStudents(state.students);
+    if (!printable.length) {
+      alert(
+        blocked.length
+          ? `No printable students.\n\n${blocked.length} roll(s) blocked because obtained marks are less than 0 or greater than total.`
+          : "No students to print."
+      );
+      return;
+    }
+    if (blocked.length) {
+      const rolls = blocked.map((s) => s.roll).join(", ");
+      const ok = confirm(
+        `${blocked.length} roll(s) blocked (marks < 0 or > total) and will be skipped:\n${rolls}\n\nPrint the remaining ${printable.length} student(s)?`
+      );
+      if (!ok) return;
+    }
     let saveDir = null;
     try {
-      saveDir = await acquireResultCardFolderOnClick();
+      const folders = await acquireSaveFoldersOnClick();
+      saveDir = folders?.resultCard || null;
     } catch {
       saveDir = null;
     }
-    await printStudents(state.students, true, saveDir);
+    await printStudents(printable, true, saveDir);
+  }
+
+  async function printTabulation() {
+    if (!state.students.length) {
+      alert("No students to print.");
+      return;
+    }
+    if (!window.html2canvas || !window.jspdf || !window.jspdf.jsPDF) {
+      alert("PDF tools failed to load. Refresh the page and try again.");
+      return;
+    }
+    const btn = document.getElementById("btnPrintTabulation");
+    if (btn) btn.disabled = true;
+    setPrintStatus("Creating tabulation PDF…");
+    let saveDir = null;
+    try {
+      const folders = await acquireSaveFoldersOnClick();
+      saveDir = folders?.tabulation || null;
+      if (folders) await ensureClassSaveFolders(folders);
+    } catch {
+      saveDir = null;
+    }
+
+    // Legal landscape: 14" × 8.5" → 355.6mm × 215.9mm
+    const pageWmm = 355.6;
+    const pageHmm = 215.9;
+    const marginMm = 6;
+    const footerMm = 8;
+    const contentWmm = pageWmm - marginMm * 2;
+    const contentHmm = pageHmm - marginMm * 2 - footerMm;
+
+    const stage = document.createElement("div");
+    stage.id = "pdfTabStage";
+    stage.style.cssText = `position:fixed;left:-14000px;top:0;width:${contentWmm}mm;background:#fff;z-index:79;padding:0;`;
+    document.body.appendChild(stage);
+
+    try {
+      stage.innerHTML = tabulationHTML();
+      const measureSheet = stage.querySelector(".tabulation-sheet");
+      if (!measureSheet) throw new Error("Tabulation sheet not ready");
+      measureSheet.removeAttribute("id");
+      measureSheet.classList.add("tabulation-print-page");
+      await waitForImages(stage, 4000);
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+      const head = measureSheet.querySelector(".tab-head");
+      const table = measureSheet.querySelector("table.tabulation");
+      const thead = table?.querySelector("thead");
+      const tbody = table?.querySelector("tbody");
+      const note = measureSheet.querySelector(".tab-note");
+      if (!head || !table || !thead || !tbody) throw new Error("Tabulation structure incomplete");
+
+      const colCount = thead.querySelectorAll("th").length || 8;
+      // Narrower type for wide subject tables so they fit Legal width
+      const printSize = colCount > 16 ? "xs" : colCount > 12 ? "sm" : "md";
+
+      const rows = [...tbody.querySelectorAll("tr")];
+      const pxPerMm = measureSheet.offsetWidth / contentWmm || 3.78;
+      const maxContentPx = contentHmm * pxPerMm;
+      const headH = head.offsetHeight;
+      const theadH = thead.offsetHeight;
+      const pageNoReserve = 28;
+      const maxRowsPx = Math.max(48, maxContentPx - headH - theadH - pageNoReserve);
+
+      const pages = [];
+      let bucket = [];
+      let bucketH = 0;
+      rows.forEach((row) => {
+        const rh = Math.max(row.offsetHeight, 18);
+        if (bucket.length && bucketH + rh > maxRowsPx) {
+          pages.push(bucket);
+          bucket = [];
+          bucketH = 0;
+        }
+        bucket.push(row.outerHTML);
+        bucketH += rh;
+      });
+      if (bucket.length || !pages.length) pages.push(bucket);
+
+      const totalPages = pages.length;
+      const headHTML = head.outerHTML;
+      const theadHTML = thead.outerHTML;
+      const noteHTML = note ? note.outerHTML : "";
+      const JsPDF = window.jspdf.jsPDF;
+      const pdf = new JsPDF({ orientation: "landscape", unit: "mm", format: "legal" });
+
+      for (let i = 0; i < totalPages; i += 1) {
+        setPrintStatus(`Creating tabulation PDF… page ${i + 1} of ${totalPages}`);
+        const isLast = i === totalPages - 1;
+        stage.innerHTML = `
+          <section class="tabulation-sheet tabulation-print-page print-size-${printSize}" style="width:${contentWmm}mm;max-width:${contentWmm}mm;box-sizing:border-box;">
+            ${headHTML}
+            <div class="tab-table-wrap">
+              <table class="tabulation">
+                ${theadHTML}
+                <tbody>${pages[i].join("") || `<tr><td colspan="20" class="empty-row">No students.</td></tr>`}</tbody>
+              </table>
+            </div>
+            ${isLast ? noteHTML : ""}
+            <div class="tab-page-no">${i + 1}/${totalPages}</div>
+          </section>`;
+        await waitForImages(stage, 4000);
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const pageEl = stage.querySelector(".tabulation-print-page");
+        const canvas = await html2canvas(pageEl, {
+          scale: 2,
+          useCORS: true,
+          allowTaint: false,
+          backgroundColor: "#ffffff",
+          logging: false,
+          scrollX: 0,
+          scrollY: 0,
+          windowWidth: pageEl.scrollWidth,
+          windowHeight: pageEl.scrollHeight,
+        });
+        if (i > 0) pdf.addPage("legal", "landscape");
+
+        const maxW = contentWmm;
+        const maxH = contentHmm;
+        let drawW = maxW;
+        let drawH = (canvas.height * drawW) / canvas.width;
+        if (drawH > maxH) {
+          drawH = maxH;
+          drawW = (canvas.width * drawH) / canvas.height;
+        }
+        const x = marginMm + (maxW - drawW) / 2;
+        const y = marginMm;
+        pdf.addImage(canvas.toDataURL("image/jpeg", 0.92), "JPEG", x, y, drawW, drawH);
+        pdf.setFont("helvetica", "bold");
+        pdf.setFontSize(9);
+        pdf.setTextColor(0, 0, 0);
+        pdf.text(`${i + 1}/${totalPages}`, pageWmm - marginMm, pageHmm - 3.2, { align: "right" });
+      }
+
+      const className = classFolderName();
+      const fileName = `${className}-Tabulation.pdf`;
+      const saved = await writePdfFile(pdf, fileName, saveDir);
+      if (saved === "folder") {
+        setPrintStatus(`Saved in Tabulation Sheets / ${className} / ${fileName}`);
+        await new Promise((r) => setTimeout(r, 1400));
+      } else {
+        setPrintStatus(`Downloaded ${fileName}`);
+        await new Promise((r) => setTimeout(r, 900));
+      }
+    } catch (err) {
+      console.warn(err);
+      alert("Could not create the tabulation PDF. Please try again.");
+    } finally {
+      stage.remove();
+      if (btn) btn.disabled = false;
+      setPrintStatus("");
+      if (state.viewMode === "tabulation") renderTabulation();
+    }
   }
 
   function headerIndex(headers, tests) {
@@ -1647,7 +2426,7 @@
       if (hitIdx >= 0) {
         used.add(hitIdx);
         const hit = sheetSubjects[hitIdx];
-        return { name: src.name, total: src.total || hit.total, col: hit.col };
+        return { name: src.name, total: src.total || 0, col: hit.col };
       }
       return { name: src.name, total: src.total || 0, col: -1 };
     });
@@ -1656,7 +2435,6 @@
     aligned.forEach((item) => {
       if (item.col < 0 && leftover[next]) {
         item.col = leftover[next].col;
-        if (!item.total) item.total = leftover[next].total;
         next += 1;
       }
     });
@@ -1678,19 +2456,17 @@
     const totalIdx = headerIndex(headers, [/^total marks$/, /total mark/]);
     const pctIdx = headerIndex(headers, [/^%$/, /percent/]);
     const gradeIdx = headerIndex(headers, [/^grade$/]);
-    const resultIdx = headerIndex(headers, [/^result$/, /status/]);
     const posIdx = headerIndex(headers, [/position/, /rank/]);
-    const totalsRow = headerRow > 0 ? sheet.rows[headerRow - 1] || [] : [];
     const srcSubjects = srcClass?.subjects || [];
     let subjects = [];
     for (let c = 0; c < sheet.rows[headerRow].length; c += 1) {
       const label = cellStr(sheet.rows[headerRow][c]);
       if (!label || isSkipColumn(label)) continue;
       const fromSource = srcSubjects.find((s) => subjectKey(s.name) === subjectKey(label));
-      const fromRow = cellNum(totalsRow[c]);
       subjects.push({
         name: fromSource?.name || label,
-        total: fromSource?.total || fromRow || 0,
+        // Totals come from Source sheet only (not from a totals row on the class sheet)
+        total: fromSource?.total || 0,
         col: c,
       });
     }
@@ -1728,8 +2504,7 @@
       let pctRaw = pctIdx >= 0 ? cellNum(row[pctIdx]) : total ? (obtained / total) * 100 : 0;
       if (pctRaw > 0 && pctRaw <= 1) pctRaw *= 100;
       const grade = gradeIdx >= 0 ? cellStr(row[gradeIdx]) : subjectGrade(pctRaw);
-      const result = resultIdx >= 0 ? cellStr(row[resultIdx]) : pctRaw >= 33 ? "PASS" : "FAIL";
-      students.push({
+      const student = {
         roll,
         name,
         fatherName: fatherIdx >= 0 ? cellStr(row[fatherIdx]) : "",
@@ -1740,9 +2515,12 @@
         total,
         percentage: Math.round(pctRaw * 100) / 100,
         grade,
-        result,
+        result: "",
         position: posIdx >= 0 ? cellNum(row[posIdx]) : null,
-      });
+      };
+      // The sheet's own Result column is ignored: a single failed subject means FAIL.
+      student.result = computeResult(student);
+      students.push(student);
     }
 
     if (!students.length && !subjects.length) return null;
@@ -1753,14 +2531,14 @@
       id: className,
       name: className,
       school: {
-        name: settings.name || "THE SHOUKAT IDEAL PUBLIC SCHOOL",
+        name: settings.name || "GOVT. HIGH SCHOOL ARRIYAN",
         examCurrent: settings.examCurrent || "1ST TERM EXAMINATION 2025",
         examAnnual: settings.examAnnual || "",
         session: settings.session || "",
         className,
         teacher: srcClass?.teacher || "",
         teacherTitle: settings.teacherTitle || "Class Incharge",
-        principal: settings.principal || "Haji Shoukat Ali",
+        principal: settings.principal || "",
         principalTitle: settings.principalTitle || "Principal",
         totalStudents: students.length,
       },
@@ -1817,6 +2595,8 @@
     const wb = XLSX.read(buffer, { type: "array", cellDates: true });
     const data = parseWorkbook(wb);
     applyData(data);
+    // Create Photos / Result Card / Tabulation Sheets folders for every imported class.
+    await ensureCurrentClassFoldersQuiet();
   }
 
   function normalizeClasses(data) {
@@ -1864,6 +2644,8 @@
     state.selectedRoll = state.students[0]?.roll || null;
     renderClassButtons();
     renderAll();
+    // Auto-select / create this class folder under Photos, Result Card, Tabulation Sheets
+    ensureCurrentClassFoldersQuiet();
     if (withPhotos) attachPhotosFromFolder().then(() => renderAll());
   }
 
@@ -1881,10 +2663,10 @@
     }
     const school = state.school || {};
     const sourceRows = [
-      ["THE SHOUKAT IDEAL PUBLIC SCHOOL - RESULT CARD SOURCE"],
+      ["GOVT. HIGH SCHOOL ARRIYAN - RESULT CARD SOURCE"],
       ["Master list for HTML import. Class teacher, subjects and total marks on this sheet are used on every result card."],
       [],
-      ["School Name", school.name || "THE SHOUKAT IDEAL PUBLIC SCHOOL"],
+      ["School Name", school.name || "GOVT. HIGH SCHOOL ARRIYAN"],
       ["Exam", school.examCurrent || ""],
       ["Principal", school.principal || ""],
       ["Principal Title", school.principalTitle || "Principal"],
@@ -1932,37 +2714,33 @@
   }
 
   function bind() {
-    const topBox = document.getElementById("statTopBox");
-    if (topBox) {
-      topBox.addEventListener("click", () => {
-        const roll = Number(topBox.dataset.roll);
-        if (roll) selectRoll(roll);
+    if (el.list) {
+      el.list.addEventListener("click", (e) => {
+        const printBtn = e.target.closest("[data-print-roll]");
+        if (printBtn) {
+          e.stopPropagation();
+          const roll = Number(printBtn.dataset.printRoll);
+          const student = state.students.find((s) => s.roll === roll);
+          if (student) {
+            selectRoll(roll);
+            printOne();
+          }
+          return;
+        }
+        const row = e.target.closest("[data-roll]");
+        if (row) selectRoll(row.dataset.roll);
       });
     }
-    el.list.addEventListener("click", (e) => {
-      const printBtn = e.target.closest("[data-print-roll]");
-      if (printBtn) {
-        e.stopPropagation();
-        const roll = Number(printBtn.dataset.printRoll);
-        const student = state.students.find((s) => s.roll === roll);
-        if (student) {
-          selectRoll(roll);
-          printOne();
-        }
-        return;
-      }
-      const row = e.target.closest("[data-roll]");
-      if (row) selectRoll(row.dataset.roll);
-    });
-    el.mobilePick.addEventListener("change", (e) => selectRoll(e.target.value));
+    if (el.mobilePick) el.mobilePick.addEventListener("change", (e) => selectRoll(e.target.value));
     if (el.btnPrevStudent) el.btnPrevStudent.addEventListener("click", () => stepStudent(-1));
     if (el.btnNextStudent) el.btnNextStudent.addEventListener("click", () => stepStudent(1));
     document.getElementById("btnImport").addEventListener("click", () => el.excelFile.click());
-    document.getElementById("btnExport").addEventListener("click", exportExcel);
     el.excelFile.addEventListener("change", async (e) => {
       const file = e.target.files?.[0];
       if (file) {
         try {
+          // Secure folder access first (still inside the user gesture), then import.
+          await prepareImportFolders();
           await importExcel(file);
         } catch (err) {
           alert(err.message || "Could not read this Excel file.");
@@ -1972,27 +2750,10 @@
     });
     document.getElementById("btnPrint").addEventListener("click", printOne);
     document.getElementById("btnPrintAll").addEventListener("click", printAll);
-    document.getElementById("btnSaveFolder").addEventListener("click", async () => {
-      try {
-        const dir = await pickResultCardFolder();
-        if (dir) alert("Folder set. PDFs save in Result Card / class / — Print All uses the class name, Print This Student uses the student name.");
-      } catch (err) {
-        if (err && err.name !== "AbortError") alert("Could not set the folder.");
-      }
-    });
-    document.getElementById("btnPhotosFolder").addEventListener("click", async () => {
-      try {
-        const dir = await pickPhotosFolder();
-        if (dir) {
-          await attachPhotosFromFolder();
-          renderAll();
-          alert("Photos folder set. Files are saved as photos / " + classFolderName() + " / roll number (any image format).");
-        }
-      } catch (err) {
-        if (err && err.name !== "AbortError") alert("Could not set the photos folder.");
-      }
-    });
-    document.getElementById("btnEdit").addEventListener("click", openEditor);
+    const btnPrintTab = document.getElementById("btnPrintTabulation");
+    if (btnPrintTab) btnPrintTab.addEventListener("click", printTabulation);
+    document.getElementById("btnViewCard")?.addEventListener("click", () => setViewMode("card"));
+    document.getElementById("btnViewTabulation")?.addEventListener("click", () => setViewMode("tabulation"));
     document.getElementById("btnCancelEdit").addEventListener("click", closeEditor);
     document.getElementById("btnSaveEdit").addEventListener("click", saveEditor);
     document.getElementById("btnTakePhoto").addEventListener("click", openCamera);
@@ -2044,7 +2805,8 @@
       }
       if ((e.ctrlKey || e.metaKey) && (e.key === "p" || e.key === "P")) {
         e.preventDefault();
-        printOne();
+        if (state.viewMode === "tabulation") printTabulation();
+        else printOne();
       }
     });
     el.cardHost.addEventListener("click", (e) => {
@@ -2052,14 +2814,6 @@
         openEditor();
       }
     });
-    const designBtns = document.getElementById("designBtns");
-    if (designBtns) {
-      designBtns.addEventListener("click", (e) => {
-        const btn = e.target.closest("[data-design]");
-        if (btn) setDesign(btn.dataset.design);
-      });
-      syncDesignButtons();
-    }
     const classPick = document.getElementById("classPick");
     if (classPick) {
       classPick.addEventListener("change", (e) => selectClass(e.target.value));
@@ -2083,9 +2837,24 @@
 
   function boot() {
     bind();
-    restoreResultCardFolder();
+    syncViewChrome();
+    restoreSaveFolders();
     renderAll();
+    ensurePrincipalSignEmbedded().then((src) => {
+      if (!src) return;
+      document.querySelectorAll(".sign-img").forEach((img) => {
+        if ((img.getAttribute("src") || "").startsWith("data:")) return;
+        img.setAttribute("src", src);
+      });
+    });
     tryLoadDefaultWorkbook();
+    window.addEventListener("resize", () => {
+      window.clearTimeout(fitWorkspace._t);
+      fitWorkspace._t = window.setTimeout(fitWorkspace, 80);
+    });
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", () => fitWorkspace());
+    }
   }
 
   boot();

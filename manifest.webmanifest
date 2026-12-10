@@ -1,7 +1,8 @@
 {
-  "name": "Result Card | The Shoukat Ideal Public School",
+  "id": "./",
+  "name": "Result Card | Govt. High School Arriyan",
   "short_name": "Result Card",
-  "description": "Create, edit, and print student result cards for The Shoukat Ideal Public School.",
+  "description": "Create, edit, and print student result cards and class tabulation sheets for Govt. High School Arriyan.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
@@ -9,6 +10,7 @@
   "background_color": "#001a38",
   "theme_color": "#002147",
   "lang": "en",
+  "categories": ["education", "productivity"],
   "icons": [
     {
       "src": "assets/icon-192.png",
